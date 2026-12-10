@@ -6,6 +6,7 @@ import {
   seedIndividualHistory,
   createCorporateDemo,
   purgeExpiredDemoData,
+  canOpenCorporateDemo,
 } from '@/lib/okrAllyDemo'
 import { toBrand, vocab, type Brand } from '@/lib/okrAllyBrand'
 
@@ -39,6 +40,11 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    // The demo company admin view is PGS's login only — not just any is_admin.
+    if (mode === 'corporate' && !canOpenCorporateDemo(user)) {
+      return NextResponse.json({ error: 'Admin only.' }, { status: 403 })
+    }
+
     purgeExpiredDemoData(24).catch(() => {})
 
     let cookieUserId: string
@@ -54,7 +60,8 @@ export async function POST(req: NextRequest) {
     const res = NextResponse.json({
       ok: true,
       mode,
-      redirect: `${vocab(brand).path}?demo=intro`,
+      // The demo company opens straight on the real Company Admin screen.
+      redirect: mode === 'corporate' ? `${vocab(brand).path}?tab=company` : `${vocab(brand).path}?demo=intro`,
     })
     res.cookies.set(OKR_ALLY_DEMO_COOKIE, signDemoSession(cookieUserId), {
       httpOnly: true,

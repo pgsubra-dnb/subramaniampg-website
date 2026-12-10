@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionUser } from '@/lib/okrAlly'
+import { withDemoContext } from '@/lib/okrAllyDemoRoute'
 import { getEmployeeOrgReport, renderOrgReportPdf, OrgError } from '@/lib/okrAllyOrg'
 import { toBrand } from '@/lib/okrAllyBrand'
 
 export const dynamic = 'force-dynamic'
 
 /** Company Admin — the per-employee usage report as a PDF. Query: ?email= */
-export async function GET(req: NextRequest) {
+export const GET = withDemoContext(async function GET(req: NextRequest) {
   const user = await getSessionUser(req)
   if (!user) return NextResponse.json({ error: 'Not signed in' }, { status: 401 })
   const email = req.nextUrl.searchParams.get('email') ?? ''
@@ -29,4 +30,4 @@ export async function GET(req: NextRequest) {
     console.error('OKR Ally org report pdf error:', e)
     return NextResponse.json({ error: 'Server error' }, { status: 500 })
   }
-}
+})

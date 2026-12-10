@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionUser } from '@/lib/okrAlly'
+import { withDemoContext } from '@/lib/okrAllyDemoRoute'
 import { requireOrgAdmin, OrgError } from '@/lib/okrAllyOrg'
 import { toBrand, vocab } from '@/lib/okrAllyBrand'
 import { toCsvRow } from '@/lib/csv'
@@ -8,7 +9,7 @@ export const dynamic = 'force-dynamic'
 
 /** Company Admin — downloadable CSV template for bulk allocation.
  *  Query: ?brand=okr_ally|goal_ally. Two columns: email, <brand's review unit>. */
-export async function GET(req: NextRequest) {
+export const GET = withDemoContext(async function GET(req: NextRequest) {
   const user = await getSessionUser(req)
   if (!user) return NextResponse.json({ error: 'Not signed in' }, { status: 401 })
   try {
@@ -28,4 +29,4 @@ export async function GET(req: NextRequest) {
       'content-disposition': `attachment; filename="${v.path.slice(1)}-bulk-allocation-template.csv"`,
     },
   })
-}
+})

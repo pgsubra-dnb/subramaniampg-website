@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionUser, getAvailableCredits } from '@/lib/okrAlly'
 import { getOrgContextForMember, getPendingAdminInviteFor } from '@/lib/okrAllyOrg'
-import { corporateDemoFor } from '@/lib/okrAllyDemo'
+import { corporateDemoFor, demoPendingInviteEmail, canOpenCorporateDemo } from '@/lib/okrAllyDemo'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,12 +15,20 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ authenticated: false })
     }
 
-    const [credits, org, corpDemo, pendingAdminInvite] = await Promise.all([
+    const [credits, org, corpDemo, pendingAdminInvite, demoInvite] = await Promise.all([
       getAvailableCredits(user.id),
       getOrgContextForMember(user),
       user.is_demo ? corporateDemoFor(user.id) : Promise.resolve(null),
       getPendingAdminInviteFor(user.email),
+      user.is_demo ? demoPendingInviteEmail(user.id) : Promise.resolve(null),
     ])
+    const demoRole = corpDemo
+      ? user.is_org_admin
+        ? 'admin'
+        : user.organization_id
+          ? 'employee'
+          : 'invitee'
+      : null
 
     return NextResponse.json({
       authenticated: true,
@@ -38,7 +46,12 @@ export async function GET(req: NextRequest) {
       // `demoRole` says which side is currently in view.
       isDemo: user.is_demo,
       demoCorporate: !!corpDemo,
-      demoRole: corpDemo ? (user.is_org_admin ? 'admin' : 'employee') : null,
+      demoRole,
+      // Demo company: the address an admin handover invite is pending for, so
+      // the banner can offer "View as invited admin".
+      demoPendingInvite: demoInvite,
+      // PGS's own admin login only — shows "View demo company admin".
+      canOpenDemoCompany: canOpenCorporateDemo(user),
       seenWalkthroughs: user.seen_walkthroughs ?? [],
       creditsRemaining: credits.total,
       personalCredits: credits.personal,

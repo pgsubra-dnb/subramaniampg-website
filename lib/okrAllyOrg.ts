@@ -59,6 +59,44 @@ export function requireOrgAdmin(user: OkrAllyUser): string {
 }
 
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+// ─── Demo containment ───────────────────────────────────────────────────
+// The demo sample company (organizations.is_demo) must never reach a real
+// account, and a real company must never reach a demo account. Every path
+// that turns an email into an org member goes through these.
+
+export const DEMO_ORG_EMAIL_RE = /@example\.com$/i
+const DEMO_ONLY_MSG = 'This is the demo company — use an @example.com address.'
+
+async function orgIsDemo(orgId: string): Promise<boolean> {
+  const r = await query<{ is_demo: boolean }>(`SELECT is_demo FROM organizations WHERE id = $1`, [orgId])
+  return r.rows[0]?.is_demo === true
+}
+
+/** The demo-safety check for one recipient email, BEFORE anything is created.
+ *  Returns an error message, or null when the email may be used. */
+async function demoRecipientError(orgDemo: boolean, email: string): Promise<string | null> {
+  const existing = await query<{ is_demo: boolean }>(`SELECT is_demo FROM users WHERE email = $1`, [email])
+  const row = existing.rows[0]
+  if (orgDemo) {
+    if (!DEMO_ORG_EMAIL_RE.test(email)) return DEMO_ONLY_MSG
+    if (row && !row.is_demo) return DEMO_ONLY_MSG
+    return null
+  }
+  if (row?.is_demo) return 'That address belongs to a demo account and cannot be added to a real company.'
+  return null
+}
+
+/** resolveOrCreateUser, except a new recipient of a demo org is created as a
+ *  demo account (so teardown removes it). Call demoRecipientError first. */
+async function resolveRecipient(orgDemo: boolean, email: string): Promise<OkrAllyUser> {
+  if (!orgDemo) return resolveOrCreateUser(email)
+  await query(
+    `INSERT INTO users (email, name, is_demo) VALUES ($1, $2, TRUE) ON CONFLICT (email) DO NOTHING`,
+    [email, email.split('@')[0]]
+  )
+  return resolveOrCreateUser(email)
+}
 const ALLOC_MAX = 5000
 
 // ─── Corporate purchase fulfilment (verify-payment + webhook) ──────────────
@@ -593,7 +631,10 @@ export async function allocateOrgCredits(
     return { ok: false, error: `Credits must be a whole number between 1 and ${ALLOC_MAX}.` }
   }
 
-  const recipient = await resolveOrCreateUser(email)
+  const demo = await orgIsDemo(orgId)
+  const demoErr = await demoRecipientError(demo, email)
+  if (demoErr) return { ok: false, error: demoErr }
+  const recipient = await resolveRecipient(demo, email)
 
   let result: { employeeOrgBalance: number; poolAvailable: number }
   try {
@@ -720,8 +761,16 @@ export async function bulkAllocateOrgCredits(
   // Resolve/create every recipient outside the transaction, same as the
   // single-entry path. Independent, already-deduplicated emails, so this is
   // safe to run concurrently rather than one round-trip at a time.
+  const demo = await orgIsDemo(orgId)
+  const demoErrors: BulkAllocateRowError[] = []
+  for (const r of normalized) {
+    const err = await demoRecipientError(demo, r.email)
+    if (err) demoErrors.push({ row: r.row, email: r.email, error: err })
+  }
+  if (demoErrors.length > 0) return { ok: false, errors: demoErrors }
+
   const recipientEntries = await Promise.all(
-    normalized.map(async (r) => [r.email, await resolveOrCreateUser(r.email)] as const)
+    normalized.map(async (r) => [r.email, await resolveRecipient(demo, r.email)] as const)
   )
   const recipients = new Map(recipientEntries)
 
@@ -1165,6 +1214,8 @@ export async function inviteAdminByEmail(
   const email = (emailInput || '').trim().toLowerCase()
   if (!EMAIL_RE.test(email)) return { ok: false, error: 'Enter a valid email address.' }
   if (email === user.email.toLowerCase()) return { ok: false, error: 'You are already the admin.' }
+  const inviteDemoErr = await demoRecipientError(await orgIsDemo(orgId), email)
+  if (inviteDemoErr) return { ok: false, error: inviteDemoErr }
 
   const orgName = (await getOrgAdminContext(user)).organization.name
 
@@ -1238,8 +1289,9 @@ export async function acceptAdminInvite(
   try {
     ;({ org, prevAdmin } = await withTransaction(async (client) => {
       const orgRes = await client.query<{ id: string; name: string; pending_admin_email: string | null }>(
-        `SELECT id, name, pending_admin_email FROM organizations WHERE lower(pending_admin_email) = $1 FOR UPDATE`,
-        [email]
+        `SELECT id, name, pending_admin_email FROM organizations
+          WHERE lower(pending_admin_email) = $1 AND is_demo = $2 FOR UPDATE`,
+        [email, sessionUser.is_demo === true]
       )
       const o = orgRes.rows[0]
       if (!o) throw new Rollback('No pending admin invite for your account.')

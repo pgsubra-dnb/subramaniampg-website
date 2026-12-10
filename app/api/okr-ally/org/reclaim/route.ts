@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionUser } from '@/lib/okrAlly'
+import { withDemoContext } from '@/lib/okrAllyDemoRoute'
 import { reclaimOrgCredits, OrgError } from '@/lib/okrAllyOrg'
 import { toBrand } from '@/lib/okrAllyBrand'
 
@@ -7,7 +8,7 @@ export const dynamic = 'force-dynamic'
 
 /** Company Admin — reclaim an employee's UNUSED org credits back to the pool.
  *  Body: { email }. */
-export async function POST(req: NextRequest) {
+export const POST = withDemoContext(async function POST(req: NextRequest) {
   const user = await getSessionUser(req)
   if (!user) return NextResponse.json({ error: 'Not signed in' }, { status: 401 })
   const body = await req.json().catch(() => ({}))
@@ -23,4 +24,4 @@ export async function POST(req: NextRequest) {
     console.error('OKR Ally org reclaim error:', e)
     return NextResponse.json({ error: 'Server error' }, { status: 500 })
   }
-}
+})

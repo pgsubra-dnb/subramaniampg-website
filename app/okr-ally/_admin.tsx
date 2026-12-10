@@ -89,9 +89,12 @@ const PAGE_SIZE = 20
 export function AdminList({
   onOpen,
   brand = DEFAULT_BRAND,
+  canOpenDemoCompany = false,
 }: {
   onOpen: (submissionId: string) => void
   brand?: Brand
+  /** PGS's own login only (server-checked again on start). */
+  canOpenDemoCompany?: boolean
 }) {
   const [data, setData] = useState<ListResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -183,7 +186,7 @@ export function AdminList({
       >
         View all customers →
       </a>
-      <DemoModePanel brand={brand} />
+      <DemoModePanel brand={brand} canOpenDemoCompany={canOpenDemoCompany} />
       <GrantCreditsPanel brand={brand} />
 
       <div style={{ fontSize: 12.5, color: T.muted, margin: '4px 0 10px' }}>
@@ -284,7 +287,13 @@ export function AdminList({
 //  Demo mode
 // ══════════════════════════════════════════════════════════════════════
 
-function DemoModePanel({ brand = DEFAULT_BRAND }: { brand?: Brand }) {
+function DemoModePanel({
+  brand = DEFAULT_BRAND,
+  canOpenDemoCompany = false,
+}: {
+  brand?: Brand
+  canOpenDemoCompany?: boolean
+}) {
   const v = vocab(brand)
   const [busy, setBusy] = useState<'individual' | 'corporate' | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -323,15 +332,20 @@ function DemoModePanel({ brand = DEFAULT_BRAND }: { brand?: Brand }) {
         <Btn small onClick={() => start('individual')} disabled={busy !== null}>
           {busy === 'individual' ? 'Starting…' : 'Start — Individual'}
         </Btn>
-        <Btn small variant="ghost" onClick={() => start('corporate')} disabled={busy !== null}>
-          {busy === 'corporate' ? 'Starting…' : 'Start — Corporate'}
-        </Btn>
+        {canOpenDemoCompany && (
+          <Btn small variant="ghost" onClick={() => start('corporate')} disabled={busy !== null}>
+            {busy === 'corporate' ? 'Opening…' : 'View demo company admin'}
+          </Btn>
+        )}
       </div>
-      <p style={{ fontSize: 11.5, color: T.gold, marginTop: 8, lineHeight: 1.5, opacity: 0.9 }}>
-        Corporate builds a demo company with a credit pool, two employees with cloned usage, and the
-        shared context left unpublished so you can show the employee gate, then publish it live. Use
-        &ldquo;View as employee&rdquo; in the demo banner to switch sides.
-      </p>
+      {canOpenDemoCompany && (
+        <p style={{ fontSize: 11.5, color: T.gold, marginTop: 8, lineHeight: 1.5, opacity: 0.9 }}>
+          Opens the real Company Admin screen for &ldquo;Sample Industries&rdquo; — a made-up company with
+          8 sample people, a credit pool, usage history and confirmed company context. Allocate, reclaim,
+          CSV upload and admin handover all work, on sample data only: no emails, payments or invoices,
+          and no real company is read or changed. &ldquo;Reset demo&rdquo; restores the sample data.
+        </p>
+      )}
       {err && <p style={{ fontSize: 12.5, color: T.error, marginTop: 8 }}>{err}</p>}
       <SeedLibraryPanel />
     </div>

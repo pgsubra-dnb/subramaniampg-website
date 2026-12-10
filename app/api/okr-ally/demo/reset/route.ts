@@ -31,6 +31,9 @@ export async function POST(req: NextRequest) {
 
     const wasCorporate = (await corporateDemoFor(user.id)) !== null
     const previous = user.id
+    // Clear the old demo first so the fresh sample company can reuse the clean
+    // @example.com addresses.
+    await tearDownDemo(previous).catch((e) => console.error('demo reset: cleanup failed', e))
 
     let cookieUserId: string
     let mode: 'individual' | 'corporate'
@@ -45,10 +48,10 @@ export async function POST(req: NextRequest) {
       cookieUserId = demoUser.id
     }
 
-    await tearDownDemo(previous).catch((e) => console.error('demo reset: cleanup failed', e))
     purgeExpiredDemoData(24).catch(() => {})
 
-    const res = NextResponse.json({ ok: true, mode, redirect: `${vocab(brand).path}?demo=intro` })
+    const res = NextResponse.json({ ok: true, mode, // The demo company opens straight on the real Company Admin screen.
+      redirect: mode === 'corporate' ? `${vocab(brand).path}?tab=company` : `${vocab(brand).path}?demo=intro` })
     res.cookies.set(OKR_ALLY_DEMO_COOKIE, signDemoSession(cookieUserId), {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',

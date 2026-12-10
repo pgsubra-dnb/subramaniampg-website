@@ -44,7 +44,11 @@ interface Me {
   isDemo?: boolean
   /** Corporate demo — enables the "View as employee / admin" toggle. */
   demoCorporate?: boolean
-  demoRole?: 'admin' | 'employee' | null
+  demoRole?: 'admin' | 'employee' | 'invitee' | null
+  /** Demo company: the address an admin-handover invite is pending for. */
+  demoPendingInvite?: string | null
+  /** PGS's own admin login — may open the demo company admin view. */
+  canOpenDemoCompany?: boolean
 }
 interface Status {
   creditsRemaining: number
@@ -370,7 +374,12 @@ export default function OkrAllyClient({ brand = DEFAULT_BRAND }: { brand?: Brand
       <InstallAppBanner brand={brand} />
 
       {isDemo && (
-        <DemoBanner brand={brand} corporate={!!me?.demoCorporate} role={me?.demoRole ?? null} />
+        <DemoBanner
+          brand={brand}
+          corporate={!!me?.demoCorporate}
+          role={me?.demoRole ?? null}
+          pendingInvite={me?.demoPendingInvite ?? null}
+        />
       )}
 
       {me?.authenticated && phase === 'app' && me.pendingAdminInvite && (
@@ -536,6 +545,7 @@ export default function OkrAllyClient({ brand = DEFAULT_BRAND }: { brand?: Brand
           </SeeAgainLink>
           <OrgAdminScreen
             brand={brand}
+            isDemo={isDemo}
             onPoolChange={() => {
               refreshStatus()
               refreshMe()
@@ -545,7 +555,7 @@ export default function OkrAllyClient({ brand = DEFAULT_BRAND }: { brand?: Brand
       )}
 
       {phase === 'app' && !showingReport && !showingAdmin && activeTab === 'admin' && isAdmin && (
-        <AdminList brand={brand} onOpen={(id) => setAdminId(id)} />
+        <AdminList brand={brand} canOpenDemoCompany={!!me?.canOpenDemoCompany} onOpen={(id) => setAdminId(id)} />
       )}
 
       {phase === 'app' && showingAdmin && (
@@ -701,10 +711,12 @@ function DemoBanner({
   brand,
   corporate,
   role,
+  pendingInvite,
 }: {
   brand: Brand
   corporate: boolean
-  role: 'admin' | 'employee' | null
+  role: 'admin' | 'employee' | 'invitee' | null
+  pendingInvite: string | null
 }) {
   const [busy, setBusy] = useState<'reset' | 'exit' | 'view' | null>(null)
 
@@ -723,7 +735,7 @@ function DemoBanner({
     }
   }
 
-  async function viewAs(next: 'admin' | 'employee') {
+  async function viewAs(next: 'admin' | 'employee' | 'invitee') {
     setBusy('view')
     try {
       const r = await fetch('/api/okr-ally/demo/view-as', {
@@ -762,14 +774,29 @@ function DemoBanner({
         color: T.gold,
       }}
     >
-      <span style={{ lineHeight: 1.5 }}>
-        <strong>Demo mode{corporate ? ' · Corporate' : ''}.</strong> Nothing here is charged, emailed, or
-        added to the review list — the review itself is real.
-        {corporate && role === 'employee' && (
-          <span style={{ display: 'block' }}>You&apos;re viewing as an employee of the demo company.</span>
-        )}
-      </span>
+      {corporate ? (
+        <span style={{ lineHeight: 1.5 }}>
+          <strong>Demo company. Sample data only.</strong> Nothing here is charged or emailed, and no real
+          company is touched.
+          {role === 'employee' && (
+            <span style={{ display: 'block' }}>You&apos;re viewing as an employee of the demo company.</span>
+          )}
+          {role === 'invitee' && (
+            <span style={{ display: 'block' }}>You&apos;re viewing as the person invited to become admin.</span>
+          )}
+        </span>
+      ) : (
+        <span style={{ lineHeight: 1.5 }}>
+          <strong>Demo mode.</strong> Nothing here is charged, emailed, or added to the review list — the
+          review itself is real.
+        </span>
+      )}
       <span className="flex gap-2 flex-shrink-0 flex-wrap">
+        {corporate && role === 'admin' && pendingInvite && (
+          <button onClick={() => viewAs('invitee')} disabled={busy !== null} style={btn}>
+            {busy === 'view' ? '…' : 'View as invited admin'}
+          </button>
+        )}
         {corporate &&
           (role === 'admin' ? (
             <button onClick={() => viewAs('employee')} disabled={busy !== null} style={btn}>

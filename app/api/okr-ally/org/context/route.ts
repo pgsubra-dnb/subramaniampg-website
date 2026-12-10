@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionUser } from '@/lib/okrAlly'
+import { withDemoContext } from '@/lib/okrAllyDemoRoute'
 import { setOrgContext, OrgError } from '@/lib/okrAllyOrg'
 
 export const dynamic = 'force-dynamic'
@@ -11,7 +12,7 @@ export const dynamic = 'force-dynamic'
  *
  * Body: { companyContext: string, businessContext: string }
  */
-export async function POST(req: NextRequest) {
+export const POST = withDemoContext(async function POST(req: NextRequest) {
   const user = await getSessionUser(req)
   if (!user) return NextResponse.json({ error: 'Not signed in' }, { status: 401 })
 
@@ -28,4 +29,4 @@ export async function POST(req: NextRequest) {
     console.error('OKR Ally org context error:', e)
     return NextResponse.json({ error: 'Server error' }, { status: 500 })
   }
-}
+})

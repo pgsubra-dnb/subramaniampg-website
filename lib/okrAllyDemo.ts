@@ -29,6 +29,13 @@ import { SEED_ACCOUNT_EMAIL, SEED_ACCOUNT_NAME, SEED_KEY_PREFIX } from '@/lib/ok
 
 export const DEMO_EMAIL_DOMAIN = 'demo.okrally.invalid'
 
+/** The only login allowed to open the demo company admin view. Checked on the
+ *  server in /api/okr-ally/demo/start, on top of `is_admin`. */
+export const DEMO_OWNER_EMAIL = 'pgs@embiggen.co.in'
+export function canOpenCorporateDemo(user: { is_admin: boolean; is_demo: boolean; email: string }): boolean {
+  return user.is_admin && !user.is_demo && user.email.trim().toLowerCase() === DEMO_OWNER_EMAIL
+}
+
 function demoEmail(tag = ''): string {
   return `demo-${tag}${crypto.randomBytes(7).toString('hex')}@${DEMO_EMAIL_DOMAIN}`
 }
@@ -172,7 +179,7 @@ export async function seedIndividualHistory(demoUserId: string, brand: Brand): P
   })
 }
 
-// ─── Corporate demo ──────────────────────────────────────────────────────
+// ─── Corporate demo ("View demo company admin") ─────────────────────────
 
 export interface CorporateDemo {
   organizationId: string
@@ -180,30 +187,87 @@ export interface CorporateDemo {
   employeeUserIds: string[]
 }
 
-const DEMO_ORG_NAME = 'Northwind Trading (demo)'
-const DEMO_EMPLOYEES = [
-  { name: 'Priya Nair', allocate: 25, remaining: 22 }, // used 3
-  { name: 'Marcus Bell', allocate: 20, remaining: 19 }, // used 1
-]
-const DEMO_POOL_PURCHASED = 100
+/** The one sample company. Made-up name; the GSTIN column is NOT NULL UNIQUE,
+ *  so it gets an obviously-fake `DEMO-…` placeholder (never a valid GSTIN). */
+export const DEMO_ORG_NAME = 'Sample Industries'
+/** Every person in the sample company uses this reserved domain (RFC 2606) —
+ *  it can never receive mail, and sendBrevoEmail refuses it outright. */
+export const DEMO_ORG_EMAIL_DOMAIN = 'example.com'
+const DEMO_POOL_PURCHASED = 200
 
-/** Create a full corporate demo: org (context unconfirmed), admin, employees
- *  with cloned history + a matching allocation ledger. */
+const DEMO_ADMIN = { name: 'Anita Rao', local: 'anita.rao' }
+
+/** `used` = reviews already run (allocate − remaining). `daysAgo` spreads the
+ *  usage history over the last few weeks so the report reads like real use. */
+const DEMO_EMPLOYEES: { name: string; local: string; allocate: number; used: number; daysAgo: number[] }[] = [
+  // Active users
+  { name: 'Rahul Mehta', local: 'rahul.mehta', allocate: 30, used: 8, daysAgo: [41, 35, 28, 21, 14, 9, 5, 2] },
+  { name: 'Kavya Iyer', local: 'kavya.iyer', allocate: 25, used: 7, daysAgo: [38, 30, 24, 17, 11, 6, 1] },
+  { name: 'Arjun Shah', local: 'arjun.shah', allocate: 20, used: 6, daysAgo: [36, 29, 20, 13, 8, 3] },
+  // Low-use users
+  { name: 'Meera Pillai', local: 'meera.pillai', allocate: 15, used: 1, daysAgo: [33] },
+  { name: 'Vikram Desai', local: 'vikram.desai', allocate: 10, used: 1, daysAgo: [26] },
+  // Allocated but never used
+  { name: 'Sneha Kulkarni', local: 'sneha.kulkarni', allocate: 10, used: 0, daysAgo: [] },
+  { name: 'Rohan Gupta', local: 'rohan.gupta', allocate: 10, used: 0, daysAgo: [] },
+]
+
+/** Sample company context — already confirmed, so employees are unblocked. */
+const DEMO_COMPANY_CONTEXT =
+  'Sample Industries is a fictional mid-sized manufacturer of industrial pumps and valves, with three plants in ' +
+  'India and about 1,200 employees. It sells to water utilities, chemical plants and large builders, mostly ' +
+  'through long-term contracts and a dealer network. This year the company wants to grow export revenue, cut ' +
+  'warranty claims, and move its after-sales service onto a single digital platform.'
+const DEMO_BUSINESS_CONTEXT =
+  'Each team sets quarterly goals that roll up to three company priorities: export growth (+25% year on year), ' +
+  'product quality (warranty claims below 1.5% of units shipped), and service response (90% of service calls ' +
+  'closed within 48 hours). Goals are reviewed monthly by the leadership team.'
+
+/** The first-choice address for a sample person, or a suffixed one if that
+ *  address is already taken by ANY account (a stale demo, or — vanishingly
+ *  unlikely on a reserved domain — a real one, which is then left untouched). */
+async function sampleEmail(c: PoolClient, local: string): Promise<string> {
+  const base = `${local}@${DEMO_ORG_EMAIL_DOMAIN}`
+  const taken = await c.query(`SELECT 1 FROM users WHERE email = $1`, [base])
+  if (!taken.rows[0]) return base
+  return `${local}+${crypto.randomBytes(3).toString('hex')}@${DEMO_ORG_EMAIL_DOMAIN}`
+}
+
+const daysAgoSql = `now() - ($1::int * interval '1 day')`
+
+/** Create the sample company: org (context confirmed), admin, 7 employees with
+ *  a mix of active / low-use / unused allocations, cloned usage history and a
+ *  matching ledger. All `is_demo`. Nothing outside this new tree is read
+ *  except the seed library (read-only). */
 export async function createCorporateDemo(brand: Brand): Promise<CorporateDemo> {
+  // One sample company at a time: clear any left over (keeps the clean
+  // example.com addresses free). Only ever touches is_demo orgs.
+  await tearDownAllDemoOrgs()
+
   return withTransaction(async (c) => {
-    const gstin = '29' + crypto.randomBytes(5).toString('hex').toUpperCase().slice(0, 10) + '1ZD'
+    const gstin = 'DEMO-' + crypto.randomBytes(5).toString('hex').toUpperCase()
     const totalAllocated = DEMO_EMPLOYEES.reduce((s, e) => s + e.allocate, 0)
     const org = await c.query<{ id: string }>(
-      `INSERT INTO organizations (name, gstin, registered_address, credits_purchased, credits_allocated, is_demo)
-       VALUES ($1, $2, $3, $4, $5, TRUE) RETURNING id`,
-      [DEMO_ORG_NAME, gstin, '1 Demo Street, Bengaluru, Karnataka 560001', DEMO_POOL_PURCHASED, totalAllocated]
+      `INSERT INTO organizations (name, gstin, registered_address, credits_purchased, credits_allocated, is_demo,
+                                  company_context, business_context, context_confirmed_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, TRUE, $6, $7, now() - interval '44 days', now() - interval '45 days')
+       RETURNING id`,
+      [
+        DEMO_ORG_NAME,
+        gstin,
+        'Sample address — demo only',
+        DEMO_POOL_PURCHASED,
+        totalAllocated,
+        DEMO_COMPANY_CONTEXT,
+        DEMO_BUSINESS_CONTEXT,
+      ]
     )
     const orgId = org.rows[0].id
 
-    const admin = await c.query<{ id: string; email: string }>(
+    const admin = await c.query<{ id: string }>(
       `INSERT INTO users (email, name, is_demo, organization_id, is_org_admin)
-       VALUES ($1, $2, TRUE, $3, TRUE) RETURNING id, email`,
-      [demoEmail('orgadmin-'), 'Dana Ellison', orgId]
+       VALUES ($1, $2, TRUE, $3, TRUE) RETURNING id`,
+      [await sampleEmail(c, DEMO_ADMIN.local), DEMO_ADMIN.name, orgId]
     )
     const adminUserId = admin.rows[0].id
 
@@ -212,36 +276,37 @@ export async function createCorporateDemo(brand: Brand): Promise<CorporateDemo> 
 
     for (let i = 0; i < DEMO_EMPLOYEES.length; i++) {
       const e = DEMO_EMPLOYEES[i]
+      const used = brandLibrary.length > 0 ? e.used : 0
       const emp = await c.query<{ id: string; email: string }>(
         `INSERT INTO users (email, name, is_demo, organization_id)
          VALUES ($1, $2, TRUE, $3) RETURNING id, email`,
-        [demoEmail('emp-'), e.name, orgId]
+        [await sampleEmail(c, e.local), e.name, orgId]
       )
       const empId = emp.rows[0].id
-      const empEmail = emp.rows[0].email
       employeeUserIds.push(empId)
 
+      const allocDays = 43 - i
       await c.query(
-        `INSERT INTO organization_allocations (organization_id, user_id, email, credits_allocated)
-         VALUES ($1, $2, $3, $4)`,
-        [orgId, empId, empEmail, e.allocate]
+        `INSERT INTO organization_allocations (organization_id, user_id, email, credits_allocated, allocated_at)
+         VALUES ($2, $3, $4, $5, ${daysAgoSql})`,
+        [allocDays, orgId, empId, emp.rows[0].email, e.allocate]
       )
       await c.query(
         `INSERT INTO org_credit_balance (user_id, organization_id, credits_remaining)
          VALUES ($1, $2, $3)`,
-        [empId, orgId, e.remaining]
+        [empId, orgId, e.allocate - used]
       )
 
-      // Cloned history: `used` = allocate - remaining reviews, from the brand's
-      // library (round-robin so employee 2 differs from employee 1).
-      const used = e.allocate - e.remaining
-      for (let k = 0; k < used && brandLibrary.length > 0; k++) {
+      // Cloned usage history from the brand's seed library, round-robin.
+      for (let k = 0; k < used; k++) {
         const src = brandLibrary[(i + k) % brandLibrary.length]
         const sub = await cloneLibrarySubmission(c, src, empId, 'orguse')
+        const d = e.daysAgo[k] ?? 1
+        await c.query(`UPDATE submissions SET created_at = ${daysAgoSql} WHERE id = $2`, [d, sub])
         await c.query(
-          `INSERT INTO credit_transactions (user_id, organization_id, submission_id, amount, type, note)
-           VALUES ($1, $2, $3, -1, 'usage', 'demo mode — seeded org review')`,
-          [empId, orgId, sub]
+          `INSERT INTO credit_transactions (user_id, organization_id, submission_id, amount, type, note, created_at)
+           VALUES ($2, $3, $4, -1, 'usage', 'demo mode — sample company review', ${daysAgoSql})`,
+          [d, empId, orgId, sub]
         )
       }
     }
@@ -250,13 +315,35 @@ export async function createCorporateDemo(brand: Brand): Promise<CorporateDemo> 
   })
 }
 
+/** True when `orgId` is a demo organization. */
+export async function isDemoOrg(orgId: string | null | undefined): Promise<boolean> {
+  if (!orgId) return false
+  const r = await query<{ is_demo: boolean }>(`SELECT is_demo FROM organizations WHERE id = $1`, [orgId])
+  return r.rows[0]?.is_demo === true
+}
+
+/** Tear down every demo organization (and its demo members). */
+export async function tearDownAllDemoOrgs(): Promise<void> {
+  const orgs = await query<{ id: string }>(`SELECT id FROM organizations WHERE is_demo`)
+  for (const o of orgs.rows) {
+    const m = await query<{ id: string }>(
+      `SELECT id FROM users WHERE organization_id = $1 AND is_demo LIMIT 1`,
+      [o.id]
+    )
+    if (m.rows[0]) await tearDownDemo(m.rows[0].id)
+    else await query(`DELETE FROM organizations WHERE id = $1 AND is_demo`, [o.id])
+  }
+  // Orphaned sample-company accounts (e.g. an invitee whose invite was cancelled).
+  const orphans = await query<{ id: string }>(
+    `SELECT id FROM users WHERE is_demo AND organization_id IS NULL AND email LIKE $1`,
+    [`%@${DEMO_ORG_EMAIL_DOMAIN}`]
+  )
+  for (const u of orphans.rows) await deleteDemoUser(u.id)
+}
+
 /** Given any demo user in a corporate demo, resolve the org + its members. */
 export async function corporateDemoFor(demoUserId: string): Promise<CorporateDemo | null> {
-  const u = await query<{ organization_id: string | null }>(
-    `SELECT organization_id FROM users WHERE id = $1 AND is_demo`,
-    [demoUserId]
-  )
-  const orgId = u.rows[0]?.organization_id
+  const orgId = await demoOrgIdFor(demoUserId)
   if (!orgId) return null
   const org = await query<{ id: string }>(`SELECT id FROM organizations WHERE id = $1 AND is_demo`, [orgId])
   if (!org.rows[0]) return null
@@ -273,14 +360,58 @@ export async function corporateDemoFor(demoUserId: string): Promise<CorporateDem
   }
 }
 
-/** Resolve the demo user to switch the cookie to for "View as …". */
+/** The demo org a demo user belongs to — or, for a demo user who has been
+ *  invited to become its admin but hasn't accepted yet, the inviting org. */
+async function demoOrgIdFor(demoUserId: string): Promise<string | null> {
+  const u = await query<{ organization_id: string | null; email: string }>(
+    `SELECT organization_id, email FROM users WHERE id = $1 AND is_demo`,
+    [demoUserId]
+  )
+  const row = u.rows[0]
+  if (!row) return null
+  if (row.organization_id) {
+    const o = await query<{ id: string }>(`SELECT id FROM organizations WHERE id = $1 AND is_demo`, [row.organization_id])
+    return o.rows[0]?.id ?? null
+  }
+  const p = await query<{ id: string }>(
+    `SELECT id FROM organizations WHERE is_demo AND lower(pending_admin_email) = lower($1) LIMIT 1`,
+    [row.email]
+  )
+  return p.rows[0]?.id ?? null
+}
+
+/** The pending admin invite on a demo org, if any (shows "View as invited admin"). */
+export async function demoPendingInviteEmail(demoUserId: string): Promise<string | null> {
+  const orgId = await demoOrgIdFor(demoUserId)
+  if (!orgId) return null
+  const r = await query<{ pending_admin_email: string | null }>(
+    `SELECT pending_admin_email FROM organizations WHERE id = $1 AND is_demo`,
+    [orgId]
+  )
+  return r.rows[0]?.pending_admin_email ?? null
+}
+
+/** Resolve the demo user to switch the cookie to for "View as …".
+ *  'invitee' = the person invited by email to become admin: a demo account for
+ *  that (@example.com) address is created on first use, so the accept step of
+ *  the handover can be shown without any email being sent. */
 export async function viewAsTarget(
   currentDemoUserId: string,
-  role: 'admin' | 'employee'
+  role: 'admin' | 'employee' | 'invitee'
 ): Promise<string | null> {
   const c = await corporateDemoFor(currentDemoUserId)
   if (!c) return null
-  return role === 'admin' ? c.adminUserId : (c.employeeUserIds[0] ?? null)
+  if (role === 'admin') return c.adminUserId
+  if (role === 'employee') return c.employeeUserIds[0] ?? null
+  const invited = await demoPendingInviteEmail(currentDemoUserId)
+  if (!invited || !/@example\.com$/i.test(invited)) return null
+  const existing = await query<{ id: string; is_demo: boolean }>(`SELECT id, is_demo FROM users WHERE email = $1`, [invited])
+  if (existing.rows[0]) return existing.rows[0].is_demo ? existing.rows[0].id : null
+  const created = await query<{ id: string }>(
+    `INSERT INTO users (email, name, is_demo) VALUES ($1, $2, TRUE) RETURNING id`,
+    [invited, invited.split('@')[0]]
+  )
+  return created.rows[0].id
 }
 
 // ─── Teardown ────────────────────────────────────────────────────────────
@@ -337,6 +468,13 @@ export async function tearDownDemo(demoUserId: string): Promise<void> {
         [row.organization_id]
       )
       orgId = o.rows[0]?.id ?? null
+    } else {
+      // An invited-but-not-accepted demo admin: tear down the inviting demo org.
+      const p = await c.query<{ id: string }>(
+        `SELECT id FROM organizations WHERE is_demo AND lower(pending_admin_email) = lower($1) LIMIT 1`,
+        [row.email]
+      )
+      orgId = p.rows[0]?.id ?? null
     }
 
     if (!orgId) {
@@ -350,6 +488,14 @@ export async function tearDownDemo(demoUserId: string): Promise<void> {
       [orgId]
     )
     for (const m of members.rows) await deleteDemoUserRows(c, m.id)
+    // The invited-admin demo account (no org until it accepts), if one exists.
+    const invitee = await c.query<{ id: string }>(
+      `SELECT u.id FROM users u JOIN organizations o ON lower(o.pending_admin_email) = lower(u.email)
+        WHERE o.id = $1 AND o.is_demo AND u.is_demo AND u.organization_id IS NULL`,
+      [orgId]
+    )
+    for (const m of invitee.rows) await deleteDemoUserRows(c, m.id)
+    if (row.organization_id === null) await deleteDemoUserRows(c, demoUserId)
     // Anything left keyed on the org (belt & suspenders — most cascaded above).
     await c.query(`DELETE FROM credit_transactions WHERE organization_id = $1`, [orgId])
     await c.query(`DELETE FROM organization_allocations WHERE organization_id = $1`, [orgId])

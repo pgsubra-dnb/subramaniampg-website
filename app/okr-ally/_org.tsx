@@ -65,9 +65,12 @@ const fmtDate = (s: string) =>
 export default function OrgAdminScreen({
   onPoolChange,
   brand = DEFAULT_BRAND,
+  isDemo = false,
 }: {
   onPoolChange?: () => void
   brand?: Brand
+  /** Demo sample company — notification messages say no email was sent. */
+  isDemo?: boolean
 }) {
   const v = vocab(brand)
   const [status, setStatus] = useState<OrgStatus | null>(null)
@@ -112,14 +115,14 @@ export default function OrgAdminScreen({
       </div>
 
       <ContextPanel status={status} onDone={refresh} />
-      <AllocatePanel available={status.poolAvailable} brand={brand} onDone={refresh} />
-      <BulkAllocatePanel brand={brand} onDone={refresh} />
+      <AllocatePanel available={status.poolAvailable} brand={brand} isDemo={isDemo} onDone={refresh} />
+      <BulkAllocatePanel brand={brand} isDemo={isDemo} onDone={refresh} />
       <ReclaimPanel brand={brand} onDone={refresh} />
       <ReportPanel brand={brand} />
-      <TransferAdminPanel status={status} brand={brand} onDone={refresh} />
+      <TransferAdminPanel status={status} brand={brand} isDemo={isDemo} onDone={refresh} />
 
       <p style={{ fontSize: 11.5, color: T.muted, marginTop: 4 }}>
-        GSTIN {status.organization.gstin}. Company-allocated {v.reviews} are tracked separately from each
+        {isDemo ? 'Demo company — no GSTIN.' : `GSTIN ${status.organization.gstin}.`} Company-allocated {v.reviews} are tracked separately from each
         employee&apos;s personal {v.reviews} and never touch them.
       </p>
       <p style={{ fontSize: 11.5, color: T.muted, marginTop: 10 }}>
@@ -273,10 +276,12 @@ function ContextPanel({ status, onDone }: { status: OrgStatus; onDone: () => voi
 function AllocatePanel({
   available,
   brand,
+  isDemo,
   onDone,
 }: {
   available: number
   brand: Brand
+  isDemo: boolean
   onDone: () => void
 }) {
   const v = vocab(brand)
@@ -304,7 +309,11 @@ function AllocatePanel({
         text:
           `${reviewCount(brand, j.credits)} allocated to ${j.email} ` +
           `(their company balance: ${j.employeeOrgBalance}; pool left: ${j.poolAvailable}). ` +
-          (j.emailed ? 'They have been emailed.' : 'Note: the notification email did not send.'),
+          (isDemo
+            ? 'Email not sent (demo).'
+            : j.emailed
+              ? 'They have been emailed.'
+              : 'Note: the notification email did not send.'),
       })
       setEmail('')
       setCredits('1')
@@ -339,8 +348,10 @@ function AllocatePanel({
         <span style={{ fontSize: 11.5, color: T.muted, marginLeft: 10 }}>{available} available in the pool</span>
       </div>
       <p style={{ fontSize: 11.5, color: T.muted, marginTop: 8 }}>
-        Creates the account if it doesn&apos;t exist. The employee is emailed. Their reviews spend these
-        before any personal {v.reviews}.
+        {isDemo
+          ? 'Demo company: use any @example.com address. No email is sent. '
+          : 'Creates the account if it doesn’t exist. The employee is emailed. '}
+        Their reviews spend these before any personal {v.reviews}.
       </p>
       <Msg m={msg} />
     </div>
@@ -353,7 +364,7 @@ interface BulkRowError {
   error: string
 }
 
-function BulkAllocatePanel({ brand, onDone }: { brand: Brand; onDone: () => void }) {
+function BulkAllocatePanel({ brand, isDemo, onDone }: { brand: Brand; isDemo: boolean; onDone: () => void }) {
   const v = vocab(brand)
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
@@ -386,7 +397,9 @@ function BulkAllocatePanel({ brand, onDone }: { brand: Brand; onDone: () => void
       }
       setMsg({
         kind: 'ok',
-        text: `Allocated ${reviewCount(brand, j.totalCredits)} across ${j.allocated} employee${j.allocated === 1 ? '' : 's'}. Everyone has been emailed.`,
+        text:
+          `Allocated ${reviewCount(brand, j.totalCredits)} across ${j.allocated} employee${j.allocated === 1 ? '' : 's'}. ` +
+          (isDemo ? 'Emails not sent (demo).' : 'Everyone has been emailed.'),
       })
       setFile(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -618,7 +631,17 @@ const fmtDateTime = (s: string) =>
  * the page reloads afterwards rather than trying to keep this screen alive
  * with stale access.
  */
-function TransferAdminPanel({ status, brand, onDone }: { status: OrgStatus; brand: Brand; onDone: () => void }) {
+function TransferAdminPanel({
+  status,
+  brand,
+  isDemo,
+  onDone,
+}: {
+  status: OrgStatus
+  brand: Brand
+  isDemo: boolean
+  onDone: () => void
+}) {
   const v = vocab(brand)
   const [members, setMembers] = useState<OrgMember[] | null>(null)
   const [selected, setSelected] = useState('')
@@ -655,7 +678,11 @@ function TransferAdminPanel({ status, brand, onDone }: { status: OrgStatus; bran
         kind: 'ok',
         text:
           `${j.newAdminEmail} is now the admin. Reloading…` +
-          (j.emailed ? '' : ' (the notification email did not send — let them know directly.)'),
+          (isDemo
+            ? ' Email not sent (demo).'
+            : j.emailed
+              ? ''
+              : ' (the notification email did not send — let them know directly.)'),
       })
       setTimeout(() => window.location.reload(), 1200)
     } catch {
@@ -678,7 +705,12 @@ function TransferAdminPanel({ status, brand, onDone }: { status: OrgStatus; bran
         setMsg({ kind: 'err', text: j.error || 'Could not send the invite.' })
         return
       }
-      setMsg({ kind: 'ok', text: `Invited ${j.invitedEmail}. You stay admin until they accept.` })
+      setMsg({
+        kind: 'ok',
+        text: isDemo
+          ? `Invited ${j.invitedEmail}. Email not sent (demo). Use “View as invited admin” in the banner to show the accept step.`
+          : `Invited ${j.invitedEmail}. You stay admin until they accept.`,
+      })
       setInviteEmail('')
       onDone()
     } catch {
