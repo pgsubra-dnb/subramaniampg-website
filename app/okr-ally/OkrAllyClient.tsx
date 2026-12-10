@@ -1049,7 +1049,8 @@ function EmailGate({
         return
       }
       if (!r.ok) {
-        setLocalErr('Could not send the code. Try again in a moment.')
+        const j = await r.json().catch(() => ({}))
+        setLocalErr(j.error || 'Could not send the code. Try again in a moment.')
         return
       }
       setSent(true)

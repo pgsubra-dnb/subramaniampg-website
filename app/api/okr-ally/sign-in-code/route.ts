@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
     const code = generateSignInCode()
     await storeSignInCode(email, code)
 
-    await sendBrevoEmail({
+    const sent = await sendBrevoEmail({
       to: email,
       toName: email.split('@')[0] || 'there',
       subject: `Your ${v.product} sign-in code: ${code}`,
@@ -65,6 +65,16 @@ export async function POST(req: NextRequest) {
       // invoice / payment-confirmation emails BCC pgs@embiggen.co.in.
       skipBcc: true,
     })
+
+    // The email service can fail (outage, rate limit). Say so, instead of
+    // reporting success and leaving the person waiting for an email that
+    // never arrives. The stored code simply expires unused.
+    if (!sent) {
+      return NextResponse.json(
+        { error: "We couldn't send the code just now. Please try again in a few minutes.", code: 'email_send_failed' },
+        { status: 503 }
+      )
+    }
 
     return NextResponse.json({ success: true })
   } catch (error) {
