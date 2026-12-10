@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
       await storeSignInCode(email, code)
 
       const name = escapeHtml(String(learner.name || '').split(' ')[0] || 'there')
-      await sendBrevoEmail(
+      const sent = await sendBrevoEmail(
         email,
         `Your Academy sign-in code: ${code}`,
         renderAcademyEmail(
@@ -81,7 +81,14 @@ export async function POST(req: NextRequest) {
           `
         ),
         true // skipBcc — a sign-in code is not a payment event
-      )
+      ).catch(() => false)
+      if (!sent) {
+        console.error('Academy sign-in-code: Brevo send failed for a learner')
+        return NextResponse.json(
+          { error: "We couldn't send the code just now. Please try again in a few minutes.", code: 'email_send_failed' },
+          { status: 503 }
+        )
+      }
     }
 
     return NextResponse.json({ success: true })
