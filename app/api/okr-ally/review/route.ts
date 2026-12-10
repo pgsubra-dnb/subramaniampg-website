@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionUser, type OkrAllyUser } from '@/lib/okrAlly'
 import { runInDemoContext } from '@/lib/okrAllyDemoContext'
+import { isDemoOrg } from '@/lib/okrAllyDemo'
 import { validateCoupon } from '@/lib/okrAllyBilling'
 import { runReview } from '@/lib/okrAllyReview'
 import { generateStoreAndEmailReport } from '@/lib/okrAllyReport'
@@ -46,6 +47,14 @@ export async function POST(req: NextRequest) {
   const user = await getSessionUser(req)
   if (!user) {
     return NextResponse.json({ error: 'Not signed in' }, { status: 401 })
+  }
+  // The demo sample company never runs a live AI review — its history is
+  // seeded, and a new review would cost a real model call.
+  if (user.is_demo && (await isDemoOrg(user.organization_id))) {
+    return NextResponse.json(
+      { error: 'Reviews are turned off in demo mode.', code: 'demo_reviews_off' },
+      { status: 403 }
+    )
   }
   // A demo session runs the whole handler inside the demo request context, so
   // sendBrevoEmail() and createAndSendInvoice() become logged no-ops no matter

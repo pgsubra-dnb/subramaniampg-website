@@ -28,7 +28,8 @@ export async function sendBrevoEmail({
   // regardless of what was typed during it. Two independent guards —
   //   1. the demo request context (set by runInDemoContext in the review route),
   //   2. the reserved-TLD recipient (demo accounts use @…​.invalid).
-  if (isDemoRequest() || /\.invalid$/i.test(to.trim())) {
+  //   3. the reserved example domains (the demo sample company uses @example.com).
+  if (isDemoRequest() || /\.invalid$/i.test(to.trim()) || /@example\.(com|org|net)$/i.test(to.trim())) {
     console.log(`Brevo send SKIPPED (demo mode): subject="${subject}" to=${to}`)
     return false
   }
