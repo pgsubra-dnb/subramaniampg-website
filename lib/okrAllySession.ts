@@ -68,6 +68,13 @@ function sign(body: string): string {
   return crypto.createHmac('sha256', sessionKey()).update(body).digest('base64url')
 }
 
+/** HMAC of an arbitrary payload under the session secret. Callers must prefix
+ *  the payload with their own purpose label so signatures never cross over
+ *  between token types (e.g. 'google-oauth:'). */
+export function signPayload(body: string): string {
+  return sign(body)
+}
+
 /** A cookie value in `<a>.<b>.<c>` shape is an admin token; a bare user id
  *  (a UUID, no dots) is a regular session. */
 export function isAdminSessionToken(value: string): boolean {

@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { verifySignInCode } from '@/lib/okrAllySanity'
-import { resolveOrCreateUser, OKR_ALLY_SESSION_COOKIE } from '@/lib/okrAlly'
-import { signAdminSession, ADMIN_SESSION_MAX_AGE_SECONDS, sessionCookieDomain } from '@/lib/okrAllySession'
+import { resolveOrCreateUser } from '@/lib/okrAlly'
+import { applySessionCookie } from '@/lib/okrAllyIssueSession'
 import { allow } from '@/lib/okrAllyRateLimit'
 import { toBrand, vocab } from '@/lib/okrAllyBrand'
-
-const REGULAR_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7
 
 export const dynamic = 'force-dynamic'
 
@@ -59,19 +57,7 @@ export async function POST(req: NextRequest) {
     const user = await resolveOrCreateUser(result.email)
 
     const response = NextResponse.json({ ok: true, redirect: vocab(brand).path })
-    response.cookies.set(
-      OKR_ALLY_SESSION_COOKIE,
-      user.is_admin ? signAdminSession(user.id) : user.id,
-      {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        // Admins: 24h, then a fresh code is required. Everyone else: 7d.
-        maxAge: user.is_admin ? ADMIN_SESSION_MAX_AGE_SECONDS : REGULAR_SESSION_MAX_AGE_SECONDS,
-        path: '/',
-        domain: sessionCookieDomain(req.headers.get('host')),
-      }
-    )
+    applySessionCookie(response, user, req.headers.get('host'))
     return response
   } catch (error) {
     console.error('OKR Ally sign-in-code verify error:', error)
