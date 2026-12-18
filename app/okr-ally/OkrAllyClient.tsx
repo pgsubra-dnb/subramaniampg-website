@@ -66,6 +66,8 @@ export default function OkrAllyClient({ brand = DEFAULT_BRAND }: { brand?: Brand
   // Signed-out visitors: which public tab is open, and where to send them after sign-in.
   const [pubTab, setPubTab] = useState<PubTab>('about')
   const [returnTo, setReturnTo] = useState<string | null>(null)
+  // Message after a failed "Continue with Google" (?signin_error=… on return).
+  const [signinError, setSigninError] = useState<string | null>(null)
   const [me, setMe] = useState<Me | null>(null)
   const [status, setStatus] = useState<Status | null>(null)
   const [draft, setDraft] = useState<FormState | null>(null)
@@ -151,6 +153,11 @@ export default function OkrAllyClient({ brand = DEFAULT_BRAND }: { brand?: Brand
       return
     }
     // `?tab=company` — the corporate admin-welcome email links here directly.
+    const googleErr = GOOGLE_ERRORS[params.get('signin_error') || '']
+    if (googleErr) {
+      setSigninError(googleErr)
+      window.history.replaceState({}, '', v.path)
+    }
     const wantsCompanyTab = params.get('tab') === 'company'
     // `?demo=intro` — set by demo start/reset: show the first-time intro screen
     // even though the demo session is already authenticated. Like `?signedout=1`,
@@ -168,7 +175,8 @@ export default function OkrAllyClient({ brand = DEFAULT_BRAND }: { brand?: Brand
         setMe(m)
         if (!m.authenticated) {
           if (wantsPricing) setPubTab('pricing')
-          setPhase('intro')
+          // Back from a failed Google attempt: land on the sign-in screen with the reason.
+          setPhase(googleErr ? 'email' : 'intro')
           return
         }
         if (m.isDemo && demoWantsIntro) {
@@ -430,7 +438,7 @@ export default function OkrAllyClient({ brand = DEFAULT_BRAND }: { brand?: Brand
                   Sign in to continue — you&apos;ll come straight back to Pricing &amp; Plans.
                 </p>
               )}
-              <EmailGate brand={brand} returnTo={returnTo} />
+              <EmailGate brand={brand} returnTo={returnTo} initialError={signinError} />
             </>
           )}
           {pubTab === 'pricing' && (
@@ -455,7 +463,7 @@ export default function OkrAllyClient({ brand = DEFAULT_BRAND }: { brand?: Brand
         <Walkthrough brand={brand} onBack={() => setPhase('intro')} onStart={startFlow} />
       )}
       {phase === 'email' && (
-        <EmailGate brand={brand} isDemo={isDemo} onDemoVerified={() => setPhase('app')} />
+        <EmailGate brand={brand} isDemo={isDemo} onDemoVerified={() => setPhase('app')} initialError={signinError} />
       )}
 
       {phase === 'app' && showingReport && (
@@ -991,18 +999,21 @@ function EmailGate({
   isDemo = false,
   onDemoVerified,
   returnTo = null,
+  initialError = null,
 }: {
   brand: Brand
   isDemo?: boolean
   onDemoVerified?: () => void
   /** Client-built same-site path to land on after sign-in (e.g. back to Pricing). */
   returnTo?: string | null
+  /** Shown on the email screen, e.g. after a failed "Continue with Google". */
+  initialError?: string | null
 }) {
   const [email, setEmail] = useState(isDemo ? 'you@company.com' : '')
   const [code, setCode] = useState('')
   const [sent, setSent] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [localErr, setLocalErr] = useState<string | null>(null)
+  const [localErr, setLocalErr] = useState<string | null>(initialError)
   const [resends, setResends] = useState(0)
   const [cooldownEndsAt, setCooldownEndsAt] = useState(0)
   const [, setTick] = useState(0)
@@ -1200,6 +1211,38 @@ function EmailGate({
           {busy ? 'Sending…' : 'Send code'}
         </Btn>
       </div>
+      {!isDemo && (
+        <>
+          <p style={{ fontSize: 12.5, color: T.muted, margin: '14px 0 8px', textAlign: 'center' }}>or</p>
+          <a
+            href={googleStartHref(brand, returnTo)}
+            style={{
+              display: 'block', textAlign: 'center', textDecoration: 'none',
+              fontFamily: 'var(--font-inter), sans-serif', fontWeight: 600, fontSize: 15,
+              padding: '12px 24px', borderRadius: 8, color: T.charcoal, background: '#fff',
+              border: `1px solid ${T.border}`,
+            }}
+          >
+            Continue with Google
+          </a>
+          <p style={{ fontSize: 12, color: T.muted, marginTop: 8, textAlign: 'center' }}>
+            Same account as the emailed code — we match on your verified Google email.
+          </p>
+        </>
+      )}
     </>
   )
+}
+
+const GOOGLE_ERRORS: Record<string, string> = {
+  google_cancelled: 'Google sign-in was cancelled. You can try again, or use the emailed code.',
+  google_unverified: 'Google says that email address isn’t verified, so we can’t sign you in with it. Use the emailed code instead.',
+  google_unavailable: 'Google sign-in isn’t available right now. Please use the emailed code.',
+  google_failed: 'Google sign-in didn’t complete. Please try again, or use the emailed code.',
+}
+
+function googleStartHref(brand: Brand, returnTo: string | null): string {
+  const q = new URLSearchParams({ brand })
+  if (returnTo) q.set('returnTo', returnTo)
+  return `/api/okr-ally/google/start?${q.toString()}`
 }
